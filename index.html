@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>カオス・ボール・ドッジ</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #111; font-family: sans-serif; touch-action: none; }
+        canvas { display: block; background: #222; }
+        #ui { position: absolute; top: 10px; left: 10px; color: white; pointer-events: none; }
+        #msg { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); 
+               color: white; text-align: center; display: none; background: rgba(255,0,0,0.3); padding: 20px; border-radius: 10px; backdrop-filter: blur(5px); }
+        button { padding: 15px 30px; font-size: 20px; cursor: pointer; pointer-events: auto; background: #fff; color: #000; border: none; font-weight: bold; }
+        #level-ui { position: absolute; top: 10px; right: 10px; color: #00ff00; font-weight: bold; }
+    </style>
+</head>
+<body>
+    <div id="ui">Score: <span id="score">0</span></div>
+    <div id="level-ui">Danger Level: <span id="level">1</span></div>
+    <div id="msg">
+        <h1 id="status">GAME OVER</h1>
+        <p id="level-msg"></p>
+        <button onclick="resetGame()">絶望の再挑戦</button>
+    </div>
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreElement = document.getElementById('score');
+        const levelElement = document.getElementById('level');
+        const msgElement = document.getElementById('msg');
+        const levelMsg = document.getElementById('level-msg');
+
+        let player, enemies, score, gameActive;
+        let gameCount = 0; 
+        let enemyBaseSpeed = 3;
+
+        function init() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            player = { x: canvas.width / 2, y: canvas.height / 2, r: 15, color: '#ff4757' };
+            enemies = [];
+            score = 0;
+            gameActive = true;
+            msgElement.style.display = 'none';
+            scoreElement.innerText = score;
+            levelElement.innerText = gameCount + 1;
+        }
+
+        function movePlayer(e) {
+            if (!gameActive) return;
+            const pos = e.touches ? e.touches[0] : e;
+            player.x = pos.clientX;
+            player.y = pos.clientY;
+            if(e.cancelable) e.preventDefault();
+        }
+
+        window.addEventListener('mousemove', movePlayer);
+        window.addEventListener('touchstart', movePlayer, { passive: false });
+        window.addEventListener('touchmove', movePlayer, { passive: false });
+
+        function spawnEnemy() {
+            if (!gameActive) return;
+            
+            const size = Math.random() * 15 + 8;
+            let x, y;
+            if (Math.random() < 0.5) {
+                x = Math.random() < 0.5 ? -size : canvas.width + size;
+                y = Math.random() * canvas.height;
+            } else {
+                x = Math.random() * canvas.width;
+                y = Math.random() < 0.5 ? -size : canvas.height + size;
+            }
+
+            const angle = Math.atan2(player.y - y, player.x - x);
+            
+            // ★ スピードを gameCount * 3 で急加速
+            const currentSpeed = enemyBaseSpeed + (gameCount * 2);
+            
+            enemies.push({ 
+                x, y, r: size, 
+                vx: Math.cos(angle) * currentSpeed, 
+                vy: Math.sin(angle) * currentSpeed,
+                // ★ 「変な動き」のためのパラメータ
+                offset: Math.random() * Math.PI * 2, // 揺れの開始位置
+                amplitude: Math.random() * (gameCount * 5), // 揺れ幅（レベルごとに激化）
+                freq: 0.1 + (Math.random() * 0.1) // 揺れの速さ
+            });
+
+            const nextSpawn = Math.max(50, 800 - (score * 5) - (gameCount * 100));
+            setTimeout(spawnEnemy, nextSpawn);
+        }
+
+        function update() {
+            if (!gameActive) return;
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // プレイヤー
+            ctx.beginPath();
+            ctx.arc(player.x, player.y, player.r, 0, Math.PI * 2);
+            ctx.fillStyle = player.color;
+            ctx.fill();
+
+            // 敵の更新
+            for (let i = enemies.length - 1; i >= 0; i--) {
+                const enemy = enemies[i];
+                
+                // 基本の直進移動
+                enemy.x += enemy.vx;
+                enemy.y += enemy.vy;
+
+                // ★ 「変な動き」：進行方向に対して垂直にサイン波で揺らす
+                if (gameCount > 0) {
+                    const sinWave = Math.sin(Date.now() * enemy.freq + enemy.offset) * enemy.amplitude;
+                    // 垂直方向のベクトルを計算して加算
+                    const perpX = -enemy.vy / (enemyBaseSpeed + gameCount);
+                    const perpY = enemy.vx / (enemyBaseSpeed + gameCount);
+                    enemy.renderX = enemy.x + perpX * sinWave;
+                    enemy.renderY = enemy.y + perpY * sinWave;
+                } else {
+                    enemy.renderX = enemy.x;
+                    enemy.renderY = enemy.y;
+                }
+
+                ctx.beginPath();
+                ctx.arc(enemy.renderX, enemy.renderY, enemy.r, 0, Math.PI * 2);
+                ctx.fillStyle = `hsl(${200 + (gameCount * 15)}, 100%, 60%)`; // レベルで色もヤバくなる
+                ctx.fill();
+
+                const dist = Math.hypot(player.x - enemy.renderX, player.y - enemy.renderY);
+                if (dist < player.r + enemy.r) gameOver();
+
+                if (enemy.x < -200 || enemy.x > canvas.width + 200 || enemy.y < -200 || enemy.y > canvas.height + 200) {
+                    enemies.splice(i, 1);
+                    score++;
+                    scoreElement.innerText = score;
+                }
+            }
+            requestAnimationFrame(update);
+        }
+
+        function gameOver() {
+            gameActive = false;
+            gameCount++; 
+            msgElement.style.display = 'block';
+            levelMsg.innerText = `スピード+2！ 動きのブレ+5！\n(Level ${gameCount + 1})`;
+        }
+
+        function resetGame() {
+            init();
+            update();
+            spawnEnemy();
+        }
+
+        init();
+        update();
+        spawnEnemy();
+        window.addEventListener('resize', () => { canvas.width = window.innerWidth; canvas.height = window.innerHeight; });
+    </script>
+</body>
+</html>
